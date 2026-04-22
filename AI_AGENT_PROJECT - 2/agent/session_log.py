@@ -1,0 +1,115 @@
+"""Session-level JSONL log writer. One line per tick + death/respawn events.
+
+Schema (per MD line 218-228):
+  - tick entry:    {"tick", "perception", "action", "reasoning", "success", "state_after"}
+  - event entry:   {"event", "tick", ...}  # death, respawn, reset
+
+File path: ``logs/session_YYYYMMDD_HHMMSS.jsonl``. Opened at construction,
+closed via ``close()`` or context-manager exit. Flushed per write so a crash
+mid-run still leaves a readable log.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from agent.body import Action, Body
+from agent.senses import Perception
+
+
+def _perception_to_dict(p: Perception) -> dict[str, Any]:
+    return {
+        "vision": p.vision,
+        "rear_glimpse": p.rear_glimpse,
+        "hunger": p.hunger.value,
+        "thirst": p.thirst.value,
+        "health": p.health.value,
+        "last_action_success": p.last_action_success,
+        "current_cell": p.current_cell,
+    }
+
+
+def _state_after(body: Body) -> dict[str, Any]:
+    return {
+        "hunger": round(body.hunger, 3),
+        "thirst": round(body.thirst, 3),
+        "health": round(body.health, 3),
+        "position": [body.x, body.y],
+        "facing": body.facing.name,
+        "age": body.age,
+    }
+
+
+def infer_death_cause(body: Body, current_cell: str) -> str:
+    reasons: list[str] = []
+    if body.hunger >= 80:
+        reasons.append("hunger")
+    if body.thirst >= 80:
+        reasons.append("thirst")
+    if current_cell == "HAZARD":
+        reasons.append("hazard")
+    return "+".join(reasons) if reasons else "unknown"
+
+
+class SessionLog:
+    def __init__(self, logs_dir: Path | str = "logs") -> None:
+        self._dir = Path(logs_dir)
+        self._dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.path = self._dir / f"session_{stamp}.jsonl"
+        self._fh = self.path.open("w", encoding="utf-8")
+
+    def log_tick(
+        self,
+        tick: int,
+        perception: Perception,
+        action: Action,
+        reasoning: str,
+        body: Body,
+    ) -> None:
+        self._write({
+            "tick": tick,
+            "perception": _perception_to_dict(perception),
+            "action": action.name,
+            "reasoning": reasoning,
+            "success": perception.last_action_success,
+            "state_after": _state_after(body),
+        })
+
+    def log_event(self, event: str, tick: int, **extra: Any) -> None:
+        self._write({"event": event, "tick": tick, **extra})
+
+    def log_death(self, tick: int, body: Body, cause: str) -> None:
+        self.log_event(
+            "death",
+            tick,
+            cause=cause,
+            final_state=_state_after(body),
+            food_eaten=body.food_eaten,
+            water_drunk=body.water_drunk,
+        )
+
+    def log_respawn(self, tick: int, body: Body) -> None:
+        self.log_event(
+            "respawn",
+            tick,
+            pos=[body.x, body.y],
+            facing=body.facing.name,
+        )
+
+    def close(self) -> None:
+        if not self._fh.closed:
+            self._fh.close()
+
+    def _write(self, entry: dict[str, Any]) -> None:
+        json.dump(entry, self._fh, ensure_ascii=False)
+        self._fh.write("\n")
+        self._fh.flush()
+
+    def __enter__(self) -> "SessionLog":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()

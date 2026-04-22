@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(\\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 1\\\\main.py\" -Algorithm MD5\\).Hash, \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 2\\\\main.py\" -Algorithm MD5\\).Hash; Write-Host '---'; \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 1\\\\agent\\\\brain.py\" -Algorithm MD5\\).Hash, \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 2\\\\agent\\\\brain.py\" -Algorithm MD5\\).Hash; Write-Host '---'; \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 1\\\\config.py\" -Algorithm MD5\\).Hash, \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 2\\\\config.py\" -Algorithm MD5\\).Hash)"
+    ]
+  }
+}
