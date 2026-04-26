@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c ' *)",
+      "Bash(PYTHONIOENCODING=utf-8 SDL_VIDEODRIVER=dummy timeout 3 python main.py)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(PYTHONIOENCODING=utf-8 ls logs/)",
+      "Bash(PYTHONIOENCODING=utf-8 grep -c '\"event\": \"spawn\"' logs/session_20260422_221637.jsonl)",
+      "Bash(PYTHONIOENCODING=utf-8 wc -l logs/session_20260422_221637.jsonl)",
+      "Bash(timeout 5 python -c ' *)",
+      "Bash(xargs -I{} sh -c 'echo FILE: {}; grep -c \"\\\\\"event\\\\\": \\\\\"spawn\\\\\"\" {}; grep \"\\\\\"event\\\\\": \\\\\"spawn\\\\\"\" {} | head -3')",
+      "Bash(xargs -I{} sh -c 'echo FILE: {}; grep -c \"escaping stuck\" {}; grep \"escaping stuck\" {} | head -2')",
+      "Bash(timeout 15 python -c ' *)",
+      "Bash(xargs -I{} sh -c 'echo FILE: {}; echo ticks=; wc -l {}; echo escapes=; grep -c \"escaping stuck\" {}')",
+      "Bash(PYTHONIOENCODING=utf-8 echo \"=== Content MD5 compare ===\")",
+      "Read(//tmp/**)",
+      "Bash(echo \"diff exit: $?\")"
+    ]
+  }
+}
