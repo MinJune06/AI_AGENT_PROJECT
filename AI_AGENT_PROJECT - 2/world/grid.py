@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from world.entities import CellType
@@ -116,3 +118,57 @@ class Grid:
             if pos is not None:
                 spawns.append((CellType.WATER, pos[0], pos[1]))
         return spawns
+
+    def raycast(
+        self,
+        origin: tuple[float, float],
+        angle_rad: float,
+        max_distance: float,
+        step_size: float = 0.1,
+    ) -> tuple[str, float]:
+        """Single ray-cast into the grid.
+
+        Angle convention (SCREEN / matches agent.body.DIRECTION_DELTA):
+            dx = cos(angle_rad),  dy = sin(angle_rad)   (+y = SOUTH, downward)
+                0        → EAST   (+x)
+                +π/2     → SOUTH  (+y)
+                 π / -π  → WEST   (-x)
+                -π/2     → NORTH  (-y)
+
+        Origin cell itself is NOT detected — the sweep starts at t=step_size, so
+        standing on FOOD doesn't count as "seeing FOOD in front".
+
+        Args:
+            origin:       (x, y) float in grid coords (agent body + eye offset).
+            angle_rad:    See convention table above.
+            max_distance: Stop at this range; returns ('UNKNOWN', max_distance).
+            step_size:    Linear step (default 0.1). Chosen small enough that
+                          no 1-wide cell is skipped.
+
+        Returns:
+            (cell_name, distance):
+              - First non-EMPTY cell: (CellType.name, traveled distance)
+              - max_distance reached: ('UNKNOWN', max_distance)
+              - Exited grid bounds: ('UNKNOWN', t at exit). In practice border
+                walls prevent this; kept as a safety net.
+        """
+        dx = math.cos(angle_rad)
+        dy = math.sin(angle_rad)
+        ox, oy = origin
+        origin_ix = math.floor(ox)
+        origin_iy = math.floor(oy)
+        t = step_size
+        while t <= max_distance:
+            x = ox + dx * t
+            y = oy + dy * t
+            ix = math.floor(x)
+            iy = math.floor(y)
+            if not self.in_bounds(ix, iy):
+                return ("UNKNOWN", min(t, max_distance))
+            # Skip the origin cell itself — we only report what's *outside* it.
+            if (ix, iy) != (origin_ix, origin_iy):
+                cell_val = int(self._cells[iy, ix])
+                if cell_val != CellType.EMPTY.value:
+                    return (CellType(cell_val).name, t)
+            t += step_size
+        return ("UNKNOWN", max_distance)

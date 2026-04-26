@@ -1,0 +1,105 @@
+# Color-Only Experiment Stage 1c — FROZEN
+
+이 폴더는 **단계 1c 완료 시점의 동결본**이다. 수정하지 말 것.
+이후 작업은 `experiments\color_only\` (자매 폴더)에서 진행.
+
+---
+
+## 동결 정보
+
+- **동결일**: 2026-04-26
+- **단계**: Stage 1c (Passability 호기심 보너스 — null result)
+- **baseline MD5**: `423c0a8a18a0e7b92168fb66de6e68ce` (단계 1b와 비트 동일)
+- **로그**: `logs/session_20260426_105844.jsonl`
+- **이전 단계**:
+  - Stage 0 (`color_only_stage_0\`, MD5 `77db5ad9...`)
+  - Stage 1a (`color_only_stage_1a\`, MD5 `d55d4204...`)
+  - Stage 1b (`color_only_stage_1b\`, MD5 `423c0a8a...`)
+
+## 단계 1c 핵심 사항
+
+- `agent/passability.py` 한 곳만 수정
+- `Passability.get()` 메서드: 미학습 색에 `_CURIOSITY_BONUS = 0.2` 반환
+- Brain, Senses, Body 등 다른 파일 모두 무수정
+- "한 변화만" 원칙 엄격 준수
+
+## 주요 결과 — Null Result
+
+**MD5가 단계 1b와 비트 동일**. 호기심 보너스 발동 0회.
+
+원인:
+- 호기심 → passability (촉각, 인접 5칸)에 적용
+- 에이전트는 안전 영역 (X=34 컬럼) 안에서만 움직임
+- 컬럼 안 인접 셀: EMPTY/WALL/BED만 (모두 학습됨)
+- 미학습 색 (FOOD/WATER/HAZARD)은 컬럼 외부에만 존재
+- 호기심 발동 기회 0
+
+## 사용자 시각 관찰의 결정적 발견
+
+"시야에 부딪혀보지 않은 FOOD색이 옆쪽에 보이거든? 근데, 그 쪽으로 이동을 안 하더라."
+
+데이터 검증:
+- 시야 raycast: FOOD 5,093 ray, WATER 822 ray, HAZARD 1,824 ray (충분히 보임)
+- 그러나 visual 학습 안 됐으니 매력 0
+- 부조리한 행동: 정보 있지만 행동 못 함
+
+## 진단 — 부트스트랩 함정의 공간적 본질
+
+```
+안전 영역 (X=34 컬럼)         ←── 에이전트 갇힘
+├── 인접: EMPTY/WALL/BED만
+└── 호기심 발동 0회
+
+미탐험 영역 (X=34 외부)
+├── FOOD/WATER/HAZARD 위치
+└── 도달하려면 컬럼 벗어나야 함
+```
+
+**호기심이 함정을 "안에서" 풀려고 했으나 함정이 "공간적"이라 안에서는 풀리지 않음**.
+
+호기심 채널이 잘못됨:
+- ❌ passability (인접 5칸): 컬럼 안에서는 EMPTY/WALL만
+- ✓ visual (raycast): 컬럼 안에서도 자원 보임
+
+## 검증된 것 (null result의 가치)
+
+비록 행동 변화 0이지만 매우 가치 있음:
+
+1. 부트스트랩 함정의 **공간적 본질** 진단
+2. passability vs visual **채널의 분리된 역할** 확인
+3. **"한 변화만" 원칙 덕에 진단이 깨끗함** — MD5 동일이라 원인 명확
+4. **단계 1d의 명확한 동기** (적용 채널 변경)
+
+EXPERIMENT_NOTES "단계 1c 결정"이 예측한 실패 신호 중 **"부트스트랩 함정 변형으로 지속"** 정확히 발생.
+
+## 메타 패턴
+
+단계 0 → 1a → 1b → 1c. 모든 단계가 다음 단계의 동기를 만듦. **"실패의 형태가 다음 단계를 정한다"**.
+
+상세 분석은 EXPERIMENT_NOTES.md "단계 1c 결과" 섹션 참조.
+
+## 재현성 검증 방법
+
+```bash
+cd experiments\color_only_stage_1c
+python main.py --experiment --seed 42 --headless --fast-tick
+# 생성된 로그의 MD5가 423c0a8a18a0e7b92168fb66de6e68ce 와 일치해야 함
+# (단계 1b와 동일한 MD5 — 행동 비트 동일)
+```
+
+## 다음 작업
+
+`experiments\color_only\`에서 단계 1d 진행. 방향 결정됨:
+
+**Visual Curiosity** — 호기심을 시야 (raycast)에 적용.
+
+```python
+# 단계 1d 핵심 변경 (예정)
+# feelings.get(c, 0.0) → feelings.get(c, _CURIOSITY_BONUS_VISUAL)
+```
+
+같은 호기심 철학, 올바른 채널. 사용자 시각 관찰을 직접 다룸.
+
+세부 (며칠 후 결정):
+- _CURIOSITY_BONUS_VISUAL 값 (시야는 ray당 누적이라 단계 1c와 다름)
+- _SCORE_THRESHOLD 조정 필요할 수도

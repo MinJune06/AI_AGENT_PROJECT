@@ -1,7 +1,10 @@
 """Session-level JSONL log writer. One line per tick + death/respawn events.
 
-Schema (per MD line 218-228):
-  - tick entry:    {"tick", "perception", "action", "reasoning", "success", "state_after"}
+CP4 schema (replaces Phase-1 5×5):
+  - tick entry:
+      {"tick", "perception": {"left_rays", "right_rays", "ray_angles_rad", ...},
+       "action", "reasoning", "success", "state_after",
+       ["target_debug": {...}]?}
   - event entry:   {"event", "tick", ...}  # death, respawn, reset
 
 File path: ``logs/session_YYYYMMDD_HHMMSS.jsonl``. Opened at construction,
@@ -17,12 +20,15 @@ from typing import Any
 
 from agent.body import Action, Body
 from agent.senses import Perception
+from world.grid import Grid
 
 
 def _perception_to_dict(p: Perception) -> dict[str, Any]:
     return {
-        "vision": p.vision,
-        "rear_glimpse": p.rear_glimpse,
+        "left_rays":  [[name, dist] for name, dist in p.left.rays],
+        "right_rays": [[name, dist] for name, dist in p.right.rays],
+        # Left and right eyes share the same set of angles (same facing + FOV).
+        "ray_angles_rad": list(p.left.ray_angles_rad),
         "hunger": p.hunger.value,
         "thirst": p.thirst.value,
         "health": p.health.value,
@@ -68,15 +74,35 @@ class SessionLog:
         action: Action,
         reasoning: str,
         body: Body,
+        *,
+        brain: Any = None,
+        grid: Grid | None = None,
     ) -> None:
-        self._write({
+        entry: dict[str, Any] = {
             "tick": tick,
             "perception": _perception_to_dict(perception),
             "action": action.name,
             "reasoning": reasoning,
             "success": perception.last_action_success,
             "state_after": _state_after(body),
-        })
+        }
+        # Optional CP4 ground-truth debug block for the committed target.
+        if brain is not None and grid is not None and getattr(brain, "current_target", None) is not None:
+            tgt = brain.current_target
+            gt_name, gt_dist = grid.raycast(
+                (body.x + 0.5, body.y + 0.5),
+                tgt.bearing_rad,
+                20.0,
+            )
+            entry["target_debug"] = {
+                "type": tgt.type,
+                "bearing_rad": tgt.bearing_rad,
+                "estimated_distance": tgt.distance,
+                "ground_truth_cells": gt_dist,
+                "ground_truth_hit": gt_name,
+                "ttl": tgt.ttl,
+            }
+        self._write(entry)
 
     def log_event(self, event: str, tick: int, **extra: Any) -> None:
         self._write({"event": event, "tick": tick, **extra})

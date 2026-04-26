@@ -1,0 +1,78 @@
+# Color-Only Experiment Stage 1b — FROZEN
+
+이 폴더는 **단계 1b 완료 시점의 동결본**이다. 수정하지 말 것.
+이후 작업은 `experiments\color_only\` (자매 폴더)에서 진행.
+
+---
+
+## 동결 정보
+
+- **동결일**: 2026-04-25
+- **단계**: Stage 1b (촉각 추가 + Passability 학습)
+- **baseline MD5**: `423c0a8a18a0e7b92168fb66de6e68ce`
+- **로그**: `logs/session_20260425_224446.jsonl`
+- **이전 단계**: Stage 1a (`color_only_stage_1a\`, MD5 `d55d4204f875ead4f71be45c034504bb`)
+
+## 단계 1b 핵심 사항
+
+- 촉각 시스템 추가 (5칸: 자신 + 동/서/남/북 절대 방향)
+- Passability 학습 (색별 통과 가능성, EMA 0.9/0.1)
+- Branch 3에 시각 매력도 + 촉각 통과성 통합 결정 (W_PASS=1.0)
+- 학습 신호: MOVE_FORWARD 시도 → 위치 변화 여부
+- 변경 파일 4개 (senses.py, passability.py 신규, brain.py, session_log.py)
+
+## 주요 결과
+
+- 생애 1,148틱 (1a 1,033 < 1b < 1,192 0)
+- food_eaten 0, water_drunk 0 (학습 부트스트랩 깨짐)
+- Passability 학습 완벽 작동: WALL=-1.000, EMPTY=+1.000, BED=+0.988
+- attract turn 168회 (Stage 1a 함정 0%, pure pass-only 78.6%, 충돌 21.4%)
+
+## 발견된 새 함정
+
+**컬럼 갇힘 (34, 1) ↔ (34, 11)**:
+- 9-틱 사이클 × 42회 = 378틱 손실 (생애의 33%)
+- 양 끝 wall로 막혀 north-south 왕복
+
+**사용자 시각 관찰의 결정적 발견**:
+- 그 컬럼이 **침대를 포함** (시작 위치 (34, 9) = BED)
+- 컬럼 왕복 중 반복적으로 침대 위 지남 → health 회복
+- 단계 1a보다 생존 연장된 진짜 원인
+- 의도하지 않은 "차선의 안정" 행동 창발
+
+## 검증된 것
+
+성공:
+- (30, 8) 단계 1a 함정 해결
+- Passability 학습 ground truth와 일치
+- 침대 위주 컬럼 왕복으로 의도 외 부분 회복
+
+실패 (데이터로 가치 있음):
+- 자원 0회 → 학습 부트스트랩 깨짐
+- exploration vs exploitation 문제 강하게 검증
+- "학습이 행동을 좁힘" 역설 재확인
+
+## 패턴 일관성
+
+LRLR → 단계 1a → 단계 1b: 같은 본질 (결정론 + 폐쇄 루프)이 다른 형태로 반복.
+매번 같은 종류의 해결 필요: **exploration의 회복**.
+
+상세 분석은 EXPERIMENT_NOTES.md "단계 1b 결과" 섹션 참조.
+
+## 재현성 검증 방법
+
+```bash
+cd experiments\color_only_stage_1b
+python main.py --experiment --seed 42 --headless --fast-tick
+# 생성된 로그의 MD5가 423c0a8a18a0e7b92168fb66de6e68ce 와 일치해야 함
+```
+
+## 다음 작업
+
+`experiments\color_only\`에서 단계 1c 진행. 방향 미정 (며칠 후 결정).
+
+후보:
+- **방향 A**: 미학습 색 보너스 (호기심 메커니즘) — 부트스트랩 함정 직접 해결, 침대 영역 깰 위험
+- **방향 B**: 다차원 학습 — 정보 풍부도, exploration 문제는 그대로
+
+핵심 고민: 탐험 vs 안정 트레이드오프. 단계 1c 도입 시 침대 위주 컬럼까지 깰 가능성을 어떻게 다룰지.

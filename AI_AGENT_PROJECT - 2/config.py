@@ -80,12 +80,16 @@ EXPERIMENT_MAX_LIVES = 4
 EXPERIMENT_RESET_WORLD_ON_RESPAWN = True
 EXPERIMENT_DUMP_STATE_SNAPSHOTS = True   # meaningful only when EXPERIMENT_MODE
 
-# --- Vision / senses (Checkpoint 3) ---
-# RGBA — alpha controls overlay translucency
-COLOR_VISION_OVERLAY = (240, 230, 80, 55)
-COLOR_REAR_OVERLAY = (180, 120, 220, 55)
-COLOR_UNKNOWN = (40, 40, 48)             # used in mini rear glimpse for occluded cells
-REAR_GLIMPSE_CELL_PX = 20                # mini-grid cell size in HUD
+# --- Vision / binocular (Phase 2a Checkpoint 2) ---
+VISION_FOV_DEGREES     = 120             # total horizontal FOV per eye
+VISION_RAYS_PER_EYE    = 24              # rays sampled across FOV
+VISION_MAX_DISTANCE    = 10.0            # grid cells; caps at 'UNKNOWN'
+VISION_RAY_STEP        = 0.1             # passed to Grid.raycast (matches default)
+LEFT_EYE_OFFSET_LOCAL  = (-0.3, 0.4)     # (lateral, forward) in agent-local cells
+RIGHT_EYE_OFFSET_LOCAL = (+0.3, 0.4)     # declared now; Checkpoint 3 uses it
+COLOR_VISION_RAY_LEFT  = (80, 200, 240)  # cyan-ish overlay for left-eye rays
+COLOR_VISION_RAY_RIGHT = (240, 140, 180) # pink/salmon overlay for right-eye rays
+VISION_STRIP_HEIGHT_PX = 48              # HUD 1D strip band height
 
 # --- Colors (R, G, B) ---
 COLOR_BACKGROUND = (25, 25, 30)
@@ -97,3 +101,4 @@ COLOR_WATER = (60, 120, 220)
 COLOR_HAZARD_FILL = (10, 10, 10)
 COLOR_HAZARD_BORDER = (220, 60, 60)
 COLOR_HUD_TEXT = (200, 200, 200)
+COLOR_UNKNOWN = (40, 40, 48)             # HUD vision strip: cap distance / out-of-bounds

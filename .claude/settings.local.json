@@ -1,7 +1,23 @@
 {
   "permissions": {
     "allow": [
-      "PowerShell(\\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 1\\\\main.py\" -Algorithm MD5\\).Hash, \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 2\\\\main.py\" -Algorithm MD5\\).Hash; Write-Host '---'; \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 1\\\\agent\\\\brain.py\" -Algorithm MD5\\).Hash, \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 2\\\\agent\\\\brain.py\" -Algorithm MD5\\).Hash; Write-Host '---'; \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 1\\\\config.py\" -Algorithm MD5\\).Hash, \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 2\\\\config.py\" -Algorithm MD5\\).Hash)"
+      "PowerShell(\\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 1\\\\main.py\" -Algorithm MD5\\).Hash, \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 2\\\\main.py\" -Algorithm MD5\\).Hash; Write-Host '---'; \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 1\\\\agent\\\\brain.py\" -Algorithm MD5\\).Hash, \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 2\\\\agent\\\\brain.py\" -Algorithm MD5\\).Hash; Write-Host '---'; \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 1\\\\config.py\" -Algorithm MD5\\).Hash, \\(Get-FileHash -LiteralPath \"C:\\\\python\\\\AI_AGENT_PROJECT\\\\AI_AGENT_PROJECT - 2\\\\config.py\" -Algorithm MD5\\).Hash)",
+      "Bash(python -c ' *)",
+      "Bash(cp logs/session_20260423_041605.jsonl ./verify_A.jsonl)",
+      "Bash(python -m unittest tests.test_raycast -v)",
+      "Bash(python -c \"from agent.senses import VisionSystem, _eye_world_pos; from agent.body import Body, Direction; import config; vs = VisionSystem\\(fov_degrees=config.VISION_FOV_DEGREES, rays_per_eye=config.VISION_RAYS_PER_EYE, max_distance=config.VISION_MAX_DISTANCE, step_size=config.VISION_RAY_STEP, left_offset=config.LEFT_EYE_OFFSET_LOCAL, right_offset=config.RIGHT_EYE_OFFSET_LOCAL\\); LEFT=\\(-0.3,0.4\\); [print\\(f'{d.name:5s} {_eye_world_pos\\(Body\\(10,10,d\\), LEFT\\)}'\\) for d in \\(Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST\\)]\")",
+      "Bash(python main.py --experiment --seed 42)",
+      "Bash(python -m py_compile world/renderer.py agent/senses.py agent/types.py main.py config.py)",
+      "Bash(tasklist)",
+      "Bash(taskkill //F //IM python.exe)",
+      "Bash(python -m py_compile main.py)",
+      "Bash(python main.py --help)",
+      "Bash(time python *)",
+      "Bash(python main.py --experiment --seed 42 --headless --fast-tick)",
+      "Bash(python scripts/verify_reproducibility.py)",
+      "Bash(python scripts/analyze_phase2a.py logs/session_20260423_041605.jsonl logs/session_20260423_163304.jsonl)",
+      "Read(//tmp/**)",
+      "Bash(powershell.exe -Command \"ls 'C:\\\\python\\\\AI_AGENT_PROJECT\\\\experiments\\\\color_only\\\\world\\\\'\")"
     ]
   }
 }

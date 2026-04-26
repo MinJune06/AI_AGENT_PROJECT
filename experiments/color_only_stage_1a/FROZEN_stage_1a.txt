@@ -1,0 +1,67 @@
+# Color-Only Experiment Stage 1a — FROZEN
+
+이 폴더는 **단계 1a 완료 시점의 동결본**이다. 수정하지 말 것.
+이후 작업은 `experiments\color_only\` (자매 폴더)에서 진행.
+
+---
+
+## 동결 정보
+
+- **동결일**: 2026-04-25
+- **단계**: Stage 1a (색 점수 활용 — 첫 시도)
+- **baseline MD5**: `d55d4204f875ead4f71be45c034504bb`
+- **로그**: `logs/session_20260425_211000.jsonl`
+- **이전 단계**: Stage 0 (`color_only_stage_0\`, MD5 `77db5ad9051936c27b24687c8c228f22`)
+
+## 단계 1a 핵심 사항
+
+- agent/brain.py 한 곳만 수정 (Branch 3 + 상수 1개)
+- threshold = 0.3
+- 좌/우 시야 (각 눈의 좌측 12 + 우측 12) 색 점수 합 비교
+- diff 임계값 넘으면 attract turn, 아니면 MOVE_FORWARD
+- view_static 분기 (Branch 2)는 그대로 (50/50 무작위)
+- 학습 시스템 (color_association.py) 그대로
+
+## 주요 결과
+
+- 생존 1,192 → 1,033 (−13%)
+- food_eaten 6 → 1 (−83%)
+- water_drunk 2 → 0 (−100%)
+- attract turn 320회 (100% 의도대로 자원 쪽 회전)
+- 사전 우려 WALL/EMPTY 함정은 0회
+- 색 점수 폭락: FOOD +0.6 → +0.0475, WATER 형성 안 됨
+
+## 발견된 함정 (예상 외)
+
+**무한 회전 패턴**:
+- 자원 발견 → 회전 → 벽 → view_static 후 회전 → 같은 자원 재발견 → 무한 반복
+- 환경의 대칭성 (북/남 유사 구조)이 패턴을 강화
+- 50/50 회전이 탈출 못 함
+- raycast가 벽 너머 자원을 봄 → 시각이 도달 가능성을 보장하지 않음
+
+## 검증된 것 (실패의 가치)
+
+1. 단계 0의 "색 기반 brain이 더 강건한 이유" 재확인
+2. 학습이 행동을 좁히는 역설 (정확성 요구 → 함정과 결합)
+3. 결정론적 환경 + 결정론적 brain의 큰 루프 패턴
+4. 임계값 조정만으로는 본질적 해결 불가
+5. 단계 1b의 명확한 동기 확보
+
+상세 분석은 EXPERIMENT_NOTES.md "단계 1a 결과" 섹션 참조.
+
+## 재현성 검증 방법
+
+```bash
+cd experiments\color_only_stage_1a
+python main.py --experiment --seed 42 --headless --fast-tick
+# 생성된 로그의 MD5가 d55d4204f875ead4f71be45c034504bb 와 일치해야 함
+```
+
+## 다음 작업
+
+`experiments\color_only\`에서 단계 1b 진행. 방향 미정 (며칠 후 결정).
+
+세 후보:
+- 막힘 메모리 (무한 회전 직접 해결)
+- 다차원 학습 (hunger/thirst 분리)
+- 회전 후 강제 전진 (작은 변화)

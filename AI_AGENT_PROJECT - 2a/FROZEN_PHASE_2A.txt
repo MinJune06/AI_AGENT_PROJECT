@@ -1,0 +1,4 @@
+Phase 2a 완료 동결본
+완료 일시: 2026년 4월 23일
+Baseline MD5: 91d742a8d934f431ffd6f632bad954bf
+이 폴더는 수정하지 마세요. 비교 분석용 baseline입니다.

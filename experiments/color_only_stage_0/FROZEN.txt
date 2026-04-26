@@ -1,0 +1,48 @@
+# Color-Only Experiment Stage 0 — FROZEN
+
+이 폴더는 **단계 0 완료 시점의 동결본**이다. 수정하지 말 것.
+이후 작업은 `experiments\color_only\` (자매 폴더)에서 진행.
+
+---
+
+## 동결 정보
+
+- **동결일**: 2026-04-25
+- **단계**: Stage 0 (베이스라인 — 본능 최소, 학습 행동 영향 없음)
+- **baseline MD5**: `77db5ad9051936c27b24687c8c228f22`
+- **로그**: `logs/session_20260425_120910.jsonl`
+
+## 단계 0 핵심 사항
+
+- 양안 시각을 색 ID(int)로 변경 (셀 타입 이름 제거)
+- 본능: 시야 변화 → EAT 시도 / 시야 5틱 정적 → 회전 / 그 외 → 전진
+- 학습: 색별 단일 점수 (gist memory), 행동에는 영향 없음
+- BED 셀 추가 (통과 가능, 체력 회복)
+- EAT/DRINK 통합 (Action.EAT 하나로 FOOD/WATER 모두 처리)
+
+## 주요 결과
+
+- 4 생애 평균 1,192 틱 (Phase 2a CP4 대비 +15%)
+- EAT 시도 2,160회, 성공 32회 (성공률 1.48%)
+- 색 점수 형성: FOOD +0.60, WATER +0.39, EMPTY -0.03, BED -0.005
+- 4 생애 모두 thirst 사망 (결정론 확인)
+
+## 발견된 한계
+
+- BED 학습 안 됨 (에이전트 경로에 침대 위치 안 걸림)
+- 모서리/벽에서 비효율 행동 (왔던 길 되돌아가는 패턴)
+- 학습이 행동에 영향 없음 (의도된 한계)
+
+상세 분석은 `EXPERIMENT_NOTES.md` 참조.
+
+## 재현성 검증 방법
+
+```bash
+cd experiments\color_only_stage_0
+python main.py --experiment --seed 42 --headless --fast-tick
+# 생성된 로그의 MD5가 77db5ad9051936c27b24687c8c228f22 와 일치해야 함
+```
+
+## 다음 작업
+
+`experiments\color_only\`에서 단계 1 진행. 방향은 미정 (EXPERIMENT_NOTES.md "단계 1을 위한 단서" 참조).

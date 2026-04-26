@@ -57,7 +57,7 @@ python main.py --experiment --seed 42
 │   ├── body.py            # 위치, 방향, 내부 상태
 │   ├── senses.py          # 시각, 내부 감각
 │   ├── brain.py           # 의사결정 + 루프 탐지 + 목표 커밋
-│   └── target.py          # Target 데이터클래스
+│   └── types.py           # 공유 데이터타입 (Target 등)
 ├── logs/                  # JSONL 로그 파일
 │   ├── session_*.jsonl
 │   └── analyses/          # 세션별 분석 마크다운
@@ -84,9 +84,14 @@ python main.py --experiment --seed 42
 
 ## 다음 단계
 
-- Phase 2: 3D 환경 + 양안 시각 + 전정기관 (Unity + ML-Agents)
-- Phase 3: 에피소드 기억 + 반성 (벡터 DB + LLM)
-- Phase 4: 다수 에이전트의 사회 (Generative Agents 스타일)
+- Phase 2a: 1D 양안 시각 (레이캐스팅 + 시차 기반 거리 추정)
+- Phase 2b: 에피소드 기억 (valence 기반, 생애 간 유지)
+- Phase 2c: 수면 사이클 + 반성 + OBSERVE 행동
+- Phase 2d: **Godot 4 + Python 통신**으로 3D 이주 + 2D 양안 시각
+- Phase 2e: 다중 감각 통합 (IMU, 청각, 촉각, 자기수용)
+
+> 엔진 선택: 기존 Godot 경험 활용과 GDScript ↔ Python 궁합을 근거로 Godot 4 채택.
+> 전체 로드맵과 엔진 비교 근거는 [`PHASE2_ROADMAP.md`](./PHASE2_ROADMAP.md) 참조.
 
 ## 라이선스 / 기여
 

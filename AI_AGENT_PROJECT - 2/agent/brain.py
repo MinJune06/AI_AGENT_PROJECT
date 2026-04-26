@@ -1,16 +1,24 @@
-"""Rule-based brain. Consumes a Perception, returns an (Action, reasoning) pair.
+"""Rule-based brain — CP4 binocular edition.
 
-Priorities follow the MD spec:
+Consumes a CP4 Perception (two VisionInput arrays + categorical state
+levels) and returns an (Action, reasoning) pair. There is no more 5×5
+grid: targets are expressed as (bearing_rad, distance) estimated from
+left/right ray disparity.
+
+Priorities (skeleton unchanged from Phase 1):
   1. health LOW on HAZARD      -> escape (releases any committed target)
-  2. committed target          -> pursue until reached / blocked / ttl expired
-  3. thirst HIGH               -> drink / commit WATER target
-  4. hunger HIGH               -> eat / commit FOOD target
+  2. committed target          -> re-localize + pursue
+  3. thirst HIGH               -> drink / commit WATER
+  4. hunger HIGH               -> eat / commit FOOD
   5. health not HIGH, safe     -> REST
-  6. glance cooldown elapsed   -> GLANCE_BACK
-  7. else                      -> wander
+  6. else                      -> wander
+
+GLANCE_BACK is no longer emitted by the brain (binocular FOV is forward
+only). The enum value and Body handler are kept for future manual use.
 """
 from __future__ import annotations
 
+import math
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -18,8 +26,18 @@ from dataclasses import dataclass
 import numpy as np
 
 import config
-from agent.body import Action, Direction, DIRECTION_DELTA
+from agent.body import Action, DIRECTION_DELTA, Direction
+from agent.memory import Memory, MemoryStore
 from agent.senses import Perception, StateLevel
+from agent.types import Target, VisionInput, _FACING_TO_ANGLE
+
+
+# --- Disparity → distance constants (CP4) ---
+# d ≈ B / (shift · Δθ_ray). With FOV=120°, N=24 → Δθ = π/36.
+# B = 0.6 cells (eye offsets ±0.3 lateral).
+_BASELINE_CELLS = 0.6
+_DTHETA_RAD = math.radians(config.VISION_FOV_DEGREES) / config.VISION_RAYS_PER_EYE
+_B_OVER_DTHETA = _BASELINE_CELLS / _DTHETA_RAD   # ≈ 6.875 cells
 
 
 @dataclass(frozen=True)
@@ -30,19 +48,81 @@ class DecisionLog:
     success: bool
 
 
-@dataclass
-class Target:
-    type: str                       # "WATER" | "FOOD"
-    position: tuple[int, int]       # absolute world (x, y)
-    ttl: int
+# --- Ray-array helpers ---
+
+def _runs_of(
+    rays: tuple[tuple[str, float], ...],
+    target_type: str,
+) -> list[tuple[int, int]]:
+    """Return inclusive (start, end) index ranges where rays[i][0] == target_type."""
+    runs: list[tuple[int, int]] = []
+    i = 0
+    n = len(rays)
+    while i < n:
+        if rays[i][0] == target_type:
+            j = i
+            while j + 1 < n and rays[j + 1][0] == target_type:
+                j += 1
+            runs.append((i, j))
+            i = j + 1
+        else:
+            i += 1
+    return runs
 
 
-# Cells the agent can step into during wander/escape/pursue.
-_TRAVERSABLE = {"EMPTY", "FOOD", "WATER"}
+def _find_closest_disparity(
+    left: VisionInput,
+    right: VisionInput,
+    target_type: str,
+) -> tuple[float, float, float, int] | None:
+    """Match the center-most left & right runs of `target_type` and return
+    (bearing_rad, distance_cells, avg_ray_distance_left, shift).
 
-# Vision grid geometry (must match senses._sample_patch).
-_FRONT_DEPTH = 5
-_FRONT_SIDE = 2
+    None if either eye has no run, or if the shift (L_center - R_center)
+    is non-positive (indicates the runs don't correspond to the same
+    physical object).
+    """
+    n = len(left.rays)
+    center = (n - 1) / 2.0
+    L = _runs_of(left.rays, target_type)
+    R = _runs_of(right.rays, target_type)
+    if not L or not R:
+        return None
+    pick = lambda runs: min(runs, key=lambda r: abs(((r[0] + r[1]) / 2.0) - center))
+    lS, lE = pick(L)
+    rS, rE = pick(R)
+    cL = (lS + lE) / 2.0
+    cR = (rS + rE) / 2.0
+    shift = cL - cR
+    if shift <= 0:
+        return None
+    distance = _B_OVER_DTHETA / shift
+    bearing = left.ray_angles_rad[int(round(cL))]
+    gt_sample = sum(d for _, d in left.rays[lS:lE + 1]) / (lE - lS + 1)
+    # shift is a half-integer in general; quantize to int for log readability.
+    return bearing, distance, gt_sample, int(round(shift))
+
+
+def _front_blocked(p: Perception, threshold: float = 1.2) -> bool:
+    """True if either eye's 3 center rays hit something non-EMPTY within `threshold` cells."""
+    n = len(p.left.rays)
+    c = n // 2
+    candidates = [
+        p.left.rays[c - 1], p.left.rays[c], p.left.rays[c + 1],
+        p.right.rays[c - 1], p.right.rays[c], p.right.rays[c + 1],
+    ]
+    non_empty = [(name, d) for name, d in candidates if name != "EMPTY"]
+    if not non_empty:
+        return False
+    return min(d for _, d in non_empty) < threshold
+
+
+def _norm_angle(a: float) -> float:
+    """Wrap to (-π, π]."""
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+# --- Brain ---
 
 
 class Brain:
@@ -53,8 +133,13 @@ class Brain:
         )
         self._action_history: deque[Action] = deque(maxlen=config.STUCK_HISTORY_LENGTH)
         self._position_history: deque[tuple[int, int]] = deque(maxlen=config.STUCK_HISTORY_LENGTH)
-        self.ticks_since_last_glance = 0
         self.current_target: Target | None = None
+        self._memory = MemoryStore()
+        # Cached at top of decide() so _pursue_target / _wander can check
+        # memory-gated forward moves without plumbing position through every
+        # helper. Reset on each decide call.
+        self._last_position: tuple[int, int] = (0, 0)
+        self._last_facing: Direction = Direction.NORTH
 
     @property
     def history(self) -> Iterable[DecisionLog]:
@@ -64,11 +149,11 @@ class Brain:
         return {
             "action_history": [a.name for a in self._action_history],
             "position_history": [list(p) for p in self._position_history],
-            "ticks_since_last_glance": self.ticks_since_last_glance,
             "current_target": (
                 {
                     "type": self.current_target.type,
-                    "position": list(self.current_target.position),
+                    "bearing_rad": self.current_target.bearing_rad,
+                    "distance": self.current_target.distance,
                     "ttl": self.current_target.ttl,
                 }
                 if self.current_target is not None
@@ -79,6 +164,7 @@ class Brain:
                  "reasoning": d.reasoning, "success": d.success}
                 for d in self._history
             ],
+            "memory": self._memory.dump(),
             "rng_state": self._rng.bit_generator.state,
         }
 
@@ -87,13 +173,13 @@ class Brain:
     def decide(
         self, p: Perception, position: tuple[int, int], facing: Direction
     ) -> tuple[Action, str]:
-        self.ticks_since_last_glance += 1
         self._position_history.append(position)
+        self._last_position = position
+        self._last_facing = facing
 
-        action, reasoning = self._base_decide(p, position, facing)
+        action, reasoning = self._base_decide(p, facing)
 
         if self.is_stuck():
-            # Stuck override preempts any target commitment.
             if self.current_target is not None:
                 self.current_target = None
                 reasoning = "escaping stuck state (target released: stuck)"
@@ -108,48 +194,6 @@ class Brain:
         if len(self._position_history) < config.STUCK_HISTORY_LENGTH:
             return False
         return len(set(self._position_history)) <= config.STUCK_UNIQUE_POSITION_THRESHOLD
-
-    def _escape_action(self, p: Perception) -> Action:
-        front = p.vision[4][2]
-        if front != "WALL":
-            return Action.MOVE_FORWARD
-        return Action.TURN_LEFT if self._rng.random() < 0.5 else Action.TURN_RIGHT
-
-    def _base_decide(
-        self, p: Perception, position: tuple[int, int], facing: Direction
-    ) -> tuple[Action, str]:
-        # Priority 1: critical hazard preempts everything (incl. target).
-        if p.health is StateLevel.LOW and p.current_cell == "HAZARD":
-            if self.current_target is not None:
-                self.current_target = None
-                return self._escape_with_reason(p, "escape hazard (target released: preempted by hazard)")
-            return self._escape(p)
-
-        # Priority 2: already committed — pursue until done.
-        if self.current_target is not None:
-            return self._pursue_target(p, position, facing)
-
-        # Priority 3/4: urgent need — act on-tile, else commit.
-        if p.thirst is StateLevel.HIGH:
-            return self._commit_or_act(p, position, facing,
-                                       target_type="WATER", use=Action.DRINK, label="water")
-
-        if p.hunger is StateLevel.HIGH:
-            return self._commit_or_act(p, position, facing,
-                                       target_type="FOOD", use=Action.EAT, label="food")
-
-        if (
-            p.health is not StateLevel.HIGH
-            and p.hunger is not StateLevel.HIGH
-            and p.thirst is not StateLevel.HIGH
-        ):
-            return (Action.REST, "resting to recover")
-
-        if self.ticks_since_last_glance >= config.GLANCE_BACK_INTERVAL:
-            self.ticks_since_last_glance = 0
-            return (Action.GLANCE_BACK, "periodic rear check")
-
-        return self._wander(p, "idle exploration")
 
     def log_decision(
         self, perception: Perception, action: Action, reasoning: str, tick: int
@@ -170,120 +214,160 @@ class Brain:
         ):
             self.current_target = None
 
-    # --- Priority handlers ---
+    def remember(
+        self,
+        action: Action,
+        success: bool,
+        position: tuple[int, int],
+        current_cell: str,
+        tick: int,
+    ) -> None:
+        """Record memory entries for noteworthy outcomes of the just-executed tick.
 
-    def _escape(self, p: Perception) -> tuple[Action, str]:
-        return self._escape_with_reason(p, "escape hazard")
+        Called from ``main.py`` after ``body.step`` and ``log_decision``, so
+        ``position`` and ``current_cell`` reflect post-action state. HAZARD
+        recording is independent of the chosen action -- passive HAZARD
+        damage (standing on a hazard without moving) must also be learned.
+        """
+        if action is Action.EAT and success:
+            self._memory.add(Memory(position, tick, "ate"))
+        elif action is Action.DRINK and success:
+            self._memory.add(Memory(position, tick, "drank"))
+        elif action is Action.MOVE_FORWARD and not success:
+            self._memory.add(Memory(position, tick, "move_blocked"))
+        if current_cell == "HAZARD":
+            self._memory.add(Memory(position, tick, "hazard_hit"))
+
+    def _memory_blocks_forward(
+        self, position: tuple[int, int], facing: Direction
+    ) -> bool:
+        """True if the cell one step ahead of ``position`` in ``facing`` has a
+        recent ``hazard_hit`` memory within Manhattan radius 2."""
+        dx, dy = DIRECTION_DELTA[facing]
+        forward = (position[0] + dx, position[1] + dy)
+        return self._memory.has_hazard_near(forward, radius=2)
+
+    # --- Core decision logic ---
+
+    def _base_decide(
+        self, p: Perception, facing: Direction
+    ) -> tuple[Action, str]:
+        # Priority 1: critical hazard preempts everything.
+        if p.health is StateLevel.LOW and p.current_cell == "HAZARD":
+            if self.current_target is not None:
+                self.current_target = None
+                return self._escape_with_reason(p, "escape hazard (target released: preempted by hazard)")
+            return self._escape_with_reason(p, "escape hazard")
+
+        # Priority 2: committed target — re-localize and pursue.
+        if self.current_target is not None:
+            # Try to refresh bearing/distance from current vision.
+            obs = _find_closest_disparity(p.left, p.right, self.current_target.type)
+            if obs is not None:
+                bearing, distance, _gt, _shift = obs
+                self.current_target.bearing_rad = bearing
+                self.current_target.distance = distance
+                self.current_target.ttl = config.TARGET_COMMITMENT_TTL
+            return self._pursue_target(p, facing)
+
+        # Priority 3/4: urgent need — act on-tile, else commit.
+        if p.thirst is StateLevel.HIGH:
+            return self._commit_or_act(p, facing,
+                                       target_type="WATER", use=Action.DRINK, label="water")
+
+        if p.hunger is StateLevel.HIGH:
+            return self._commit_or_act(p, facing,
+                                       target_type="FOOD", use=Action.EAT, label="food")
+
+        if (
+            p.health is not StateLevel.HIGH
+            and p.hunger is not StateLevel.HIGH
+            and p.thirst is not StateLevel.HIGH
+        ):
+            return (Action.REST, "resting to recover")
+
+        return self._wander(p, "idle exploration")
+
+    def _escape_action(self, p: Perception) -> Action:
+        if _front_blocked(p):
+            return Action.TURN_LEFT if self._rng.random() < 0.5 else Action.TURN_RIGHT
+        return Action.MOVE_FORWARD
 
     def _escape_with_reason(self, p: Perception, reason: str) -> tuple[Action, str]:
-        front = p.vision[4][2]
-        if front in _TRAVERSABLE:
+        if not _front_blocked(p):
             return (Action.MOVE_FORWARD, reason)
         return (Action.TURN_RIGHT, reason + " (turn)")
 
     def _commit_or_act(
         self,
         p: Perception,
-        position: tuple[int, int],
         facing: Direction,
         *,
         target_type: str,
         use: Action,
         label: str,
     ) -> tuple[Action, str]:
-        # Standing on it: act now, no commit needed.
+        # Standing on it: act now.
         if p.current_cell == target_type:
             return (use, f"on {label}")
 
-        found = self._find_nearest(p.vision, target_type)
-        if found is None:
+        obs = _find_closest_disparity(p.left, p.right, target_type)
+        if obs is None:
             return self._wander(p, f"seeking {label}")
 
-        world_xy = self._vision_rc_to_world(found, position, facing)
+        bearing, distance, _gt, shift = obs
         self.current_target = Target(
             type=target_type,
-            position=world_xy,
+            bearing_rad=bearing,
+            distance=distance,
             ttl=config.TARGET_COMMITMENT_TTL,
         )
-        # Immediately pursue on the same tick so we move, not just commit.
-        action, _ = self._pursue_target(p, position, facing)
-        return (action, f"target committed: {target_type}")
+        action, _ = self._pursue_target(p, facing)
+        return (action, f"target committed: {target_type} (d≈{distance:.1f}, shift={shift})")
 
     def _pursue_target(
-        self, p: Perception, position: tuple[int, int], facing: Direction
+        self, p: Perception, facing: Direction
     ) -> tuple[Action, str]:
         assert self.current_target is not None
         tgt = self.current_target
-        bx, by = position
-        tx, ty = tgt.position
 
-        # Reached target square: try the use action. Release happens in log_decision on success.
-        if bx == tx and by == ty:
+        # Arrived: use the resource.
+        if p.current_cell == tgt.type:
             use = Action.DRINK if tgt.type == "WATER" else Action.EAT
-            if p.current_cell == tgt.type:
-                return (use, f"target released: reached ({tgt.type})")
-            # Cell no longer holds the resource (consumed by prior tick) — release.
-            self.current_target = None
-            return self._wander(p, f"target released: vanished ({tgt.type})")
+            return (use, f"target released: reached ({tgt.type})")
 
-        dx = tx - bx
-        dy = ty - by
-
-        # Pick preferred cardinal axis (deterministic: x-axis wins on tie).
-        if abs(dx) >= abs(dy) and dx != 0:
-            want = Direction.EAST if dx > 0 else Direction.WEST
-        else:
-            want = Direction.SOUTH if dy > 0 else Direction.NORTH
-
-        # Decrement TTL each pursuit tick; if this call expires, release and fall back.
         tgt.ttl -= 1
         if tgt.ttl <= 0:
             self.current_target = None
             return self._wander(p, f"target released: ttl expired ({tgt.type})")
 
-        reason = f"pursuing {tgt.type} target (ttl={tgt.ttl})"
+        facing_angle = _FACING_TO_ANGLE[facing]
+        rel = _norm_angle(tgt.bearing_rad - facing_angle)
 
-        if want == facing:
-            if p.vision[4][2] in _TRAVERSABLE:
-                return (Action.MOVE_FORWARD, reason)
-            # Blocked directly in path — release and fall back to wander.
-            self.current_target = None
-            return self._wander(p, f"target released: blocked ({tgt.type})")
+        reason = f"pursuing {tgt.type} (d≈{tgt.distance:.1f}, ttl={tgt.ttl})"
 
-        # Turn toward want direction; deterministic tie-break for 180° (2 -> right).
-        diff = (int(want) - int(facing)) % 4
-        if diff == 1 or diff == 2:
-            return (Action.TURN_RIGHT, reason)
-        return (Action.TURN_LEFT, reason)
+        # Within ±45° of facing: advance if clear, else release.
+        if abs(rel) < math.radians(45):
+            if _front_blocked(p):
+                self.current_target = None
+                return self._wander(p, f"target released: blocked ({tgt.type})")
+            if self._memory_blocks_forward(self._last_position, self._last_facing):
+                # Keep the target committed: next tick re-localizes bearing.
+                turn = Action.TURN_RIGHT if rel >= 0 else Action.TURN_LEFT
+                return (turn, f"pursuing {tgt.type} (hazard_memory: turn to avoid)")
+            return (Action.MOVE_FORWARD, reason)
 
-    # --- Spatial helpers ---
-
-    @staticmethod
-    def _find_nearest(vision: list[list[str]], target: str) -> tuple[int, int] | None:
-        # row 4 = nearest to agent, scan rows near-to-far so closer cells win.
-        for r in range(4, -1, -1):
-            for c in range(5):
-                if vision[r][c] == target:
-                    return (r, c)
-        return None
-
-    @staticmethod
-    def _vision_rc_to_world(
-        rc: tuple[int, int], position: tuple[int, int], facing: Direction
-    ) -> tuple[int, int]:
-        row, col = rc
-        ax, ay = position
-        fx, fy = DIRECTION_DELTA[facing]
-        rx, ry = (-fy, fx)               # right vector (90° CW of forward)
-        f = _FRONT_DEPTH - row           # depth step
-        s = col - _FRONT_SIDE            # sideways step
-        return (ax + fx * f + rx * s, ay + fy * f + ry * s)
+        # Otherwise turn toward the target.
+        turn = Action.TURN_RIGHT if rel > 0 else Action.TURN_LEFT
+        return (turn, reason)
 
     def _wander(self, p: Perception, reason: str) -> tuple[Action, str]:
-        front = p.vision[4][2]
-        if front not in _TRAVERSABLE:
+        if _front_blocked(p):
             turn = Action.TURN_LEFT if self._rng.random() < 0.5 else Action.TURN_RIGHT
             return (turn, f"{reason} (blocked)")
+        if self._memory_blocks_forward(self._last_position, self._last_facing):
+            turn = Action.TURN_LEFT if self._rng.random() < 0.5 else Action.TURN_RIGHT
+            return (turn, f"{reason} (hazard_memory)")
         roll = float(self._rng.random())
         forward_p = config.WANDER_FORWARD_PROB
         if roll < forward_p:

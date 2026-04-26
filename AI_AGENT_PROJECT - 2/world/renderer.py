@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 
 import pygame
@@ -8,6 +9,7 @@ import config
 from agent.body import Action, Body, Direction
 from agent.brain import DecisionLog
 from agent.senses import Perception
+from agent.types import VisionInput
 from world.entities import CellType
 from world.grid import Grid
 
@@ -36,10 +38,6 @@ class Renderer:
         self._screen = screen
         self._hud_font = pygame.font.SysFont("consolas", 16)
         self._hud_header_font = pygame.font.SysFont("consolas", 20, bold=True)
-        # Reusable translucent surface for a single cell.
-        self._overlay_cell = pygame.Surface(
-            (config.CELL_SIZE, config.CELL_SIZE), flags=pygame.SRCALPHA
-        )
 
     def clear(self) -> None:
         self._screen.fill(config.COLOR_BACKGROUND)
@@ -78,14 +76,28 @@ class Renderer:
 
     # --- Vision overlay ---
 
-    def draw_vision_overlay(self, perception: Perception) -> None:
-        self._overlay_cell.fill(config.COLOR_VISION_OVERLAY)
-        for x, y in perception.visible_cells:
-            self._screen.blit(self._overlay_cell, (x * config.CELL_SIZE, y * config.CELL_SIZE))
-        if perception.rear_visible_cells:
-            self._overlay_cell.fill(config.COLOR_REAR_OVERLAY)
-            for x, y in perception.rear_visible_cells:
-                self._screen.blit(self._overlay_cell, (x * config.CELL_SIZE, y * config.CELL_SIZE))
+    def draw_vision_rays(self, vision: VisionInput) -> None:
+        """Draw each ray from eye pixel to hit pixel in the world viewport.
+
+        Color is chosen per eye (left=cyan, right=pink) so parallax is visible:
+        both eyes' rays overlap but diverge slightly by angle.
+        """
+        color = (config.COLOR_VISION_RAY_LEFT if vision.side == "left"
+                 else config.COLOR_VISION_RAY_RIGHT)
+        cs = config.CELL_SIZE
+        ex, ey = vision.eye_world_pos
+        ex_px, ey_px = ex * cs, ey * cs
+        for (cell_name, dist), angle in zip(vision.rays, vision.ray_angles_rad):
+            hx = (ex + math.cos(angle) * dist) * cs
+            hy = (ey + math.sin(angle) * dist) * cs
+            pygame.draw.line(
+                self._screen, color,
+                (ex_px, ey_px), (hx, hy), width=1,
+            )
+        pygame.draw.circle(
+            self._screen, color,
+            (int(ex_px), int(ey_px)), 3,
+        )
 
     # --- Agent ---
 
@@ -125,6 +137,8 @@ class Renderer:
         water_count: int = 0,
         food_cap: int = 0,
         water_cap: int = 0,
+        vision_left: VisionInput | None = None,
+        vision_right: VisionInput | None = None,
     ) -> None:
         x0 = config.WORLD_AREA_WIDTH
         rect = pygame.Rect(x0, 0, config.HUD_AREA_WIDTH, config.WINDOW_HEIGHT)
@@ -148,17 +162,24 @@ class Renderer:
         y = self._draw_bar(x0 + pad, y, "health", body.health, perception.health.value, config.COLOR_HUD_BAR_HEALTH)
         y += 6
 
+        if vision_left is not None or vision_right is not None:
+            n_rays = len(vision_left.rays) if vision_left else len(vision_right.rays)  # type: ignore[union-attr]
+            y = self._blit_header(
+                x0 + pad, y,
+                f"Vision  FOV {config.VISION_FOV_DEGREES}°  rays={n_rays}",
+            )
+            if vision_left is not None:
+                y = self._draw_vision_strip(x0 + pad, y, vision_left)
+            if vision_right is not None:
+                y = self._draw_vision_strip(x0 + pad, y, vision_right)
+            y += 2
+
         y = self._blit_header(x0 + pad, y, "Decisions")
         for log in history:
             marker = "OK " if log.success else "X  "
             text = f"{marker}{log.action.name:<12s} {log.reasoning}"
             y = self._blit_line(x0 + pad, y, text)
         y += 6
-
-        if perception.rear_glimpse is not None:
-            y = self._blit_header(x0 + pad, y, "Rear glimpse (this tick)")
-            y = self._draw_mini_grid(x0 + pad, y, perception.rear_glimpse)
-            y += 6
 
         y = self._blit_header(x0 + pad, y, "Controls")
         for line in [
@@ -204,17 +225,36 @@ class Renderer:
         pygame.draw.rect(self._screen, color, (bar_x, bar_y, fill_w, bar_h))
         return y + label_surf.get_height() + 4
 
-    def _draw_mini_grid(self, x: int, y: int, cells: list[list[str]]) -> int:
-        size = config.REAR_GLIMPSE_CELL_PX
-        rows = len(cells)
-        cols = len(cells[0]) if rows else 0
-        for r in range(rows):
-            for c in range(cols):
-                name = cells[r][c]
-                ct = CellType[name]
-                rect = pygame.Rect(x + c * size, y + r * size, size, size)
-                pygame.draw.rect(self._screen, _CELL_FILL[ct], rect)
-                if ct is CellType.HAZARD:
-                    pygame.draw.rect(self._screen, config.COLOR_HAZARD_BORDER, rect, width=1)
-                pygame.draw.rect(self._screen, config.COLOR_GRID_LINE, rect, width=1)
-        return y + rows * size + 4
+    def _draw_vision_strip(self, x: int, y: int, vision: VisionInput) -> int:
+        """1D color strip: N columns. Color = cell type; brightness = proximity.
+
+        A thin vertical tag in the eye's ray color (cyan=left, pink=right)
+        sits on the strip's left edge so parallax comparison between the two
+        rows is unambiguous.
+        """
+        n = len(vision.rays)
+        tag_w = 6
+        strip_w = config.HUD_AREA_WIDTH - 40 - tag_w
+        col_w = max(1, strip_w // n)
+        h = config.VISION_STRIP_HEIGHT_PX
+        max_d = config.VISION_MAX_DISTANCE
+        # Side tag
+        tag_color = (config.COLOR_VISION_RAY_LEFT if vision.side == "left"
+                     else config.COLOR_VISION_RAY_RIGHT)
+        pygame.draw.rect(self._screen, tag_color, (x, y, tag_w, h))
+        # Strip body
+        strip_x = x + tag_w
+        for i, (cell_name, dist) in enumerate(vision.rays):
+            ct = CellType[cell_name]
+            base = _CELL_FILL[ct]
+            if cell_name == "UNKNOWN":
+                color = base
+            else:
+                t = max(0.0, min(1.0, 1.0 - dist / max_d))  # 1 = adjacent, 0 = far
+                color = _lerp((30, 30, 35), base, 0.4 + 0.6 * t)
+            rect = pygame.Rect(strip_x + i * col_w, y, col_w, h)
+            pygame.draw.rect(self._screen, color, rect)
+        pygame.draw.rect(self._screen, config.COLOR_GRID_LINE,
+                         (x, y, tag_w + n * col_w, h), width=1)
+        return y + h + 4
+
