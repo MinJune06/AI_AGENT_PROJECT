@@ -36,6 +36,7 @@ from agent.body import Action, Direction
 from agent.color_association import ColorAssociation
 from agent.passability import Passability
 from agent.senses import Perception
+from world.entities import CellType
 
 
 _VIEW_STATIC_TICKS = 5
@@ -184,7 +185,11 @@ class Brain:
             # Attribute to PRE-action color (where the agent was when it acted).
             # Using post-action color would mis-attribute eating food to EMPTY(0)
             # because the cell becomes EMPTY after consumption.
-            self._assoc.update(prev.current_color, total * _LEARNING_SCALE)
+            # Stage 1e-a: skip EMPTY — it is a transparent medium for vision
+            # (raycast passes through it), not a "color". Vision system never
+            # returns EMPTY rays; learning EMPTY here was a system inconsistency.
+            if prev.current_color != CellType.EMPTY.value:
+                self._assoc.update(prev.current_color, total * _LEARNING_SCALE)
 
         # Stage 1b: passability learning on every MOVE_FORWARD attempt.
         # Signal +1.0 if we entered the cell, -1.0 if blocked (WALL).
